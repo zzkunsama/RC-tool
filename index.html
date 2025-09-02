@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>远程命令控制器</title>
+    <!-- 引入Tailwind CSS -->
+    <script src="./tailwindcss.js"></script>
+    <!-- 引入Font Awesome -->
+    <link href="./lunar.min" rel="stylesheet">
+	<link rel="icon" href="./favicon.ico">
+    
+    <!-- 配置Tailwind主题 -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#3B82F6',
+                        secondary: '#10B981',
+                        dark: '#1E293B',
+                        darker: '#0F172A',
+                        light: '#F1F5F9',
+                    },
+                    fontFamily: {
+                        mono: ['Consolas', 'Monaco', 'monospace'],
+                    },
+                }
+            }
+        }
+    </script>
+    
+    <!-- 自定义工具类 -->
+    <style type="text/tailwindcss">
+        @layer utilities {
+            .content-auto {
+                content-visibility: auto;
+            }
+            .terminal-line {
+                @apply py-1 text-sm border-b border-gray-700;
+            }
+            .terminal-success {
+                @apply text-green-400;
+            }
+            .terminal-error {
+                @apply text-red-400;
+            }
+            .terminal-command {
+                @apply text-blue-400 font-medium;
+            }
+        }
+    </style>
+</head>
+<body class="bg-darker text-light min-h-screen flex flex-col">
+    <!-- 顶部导航 -->
+    <header class="bg-dark shadow-md py-4 px-6">
+        <div class="container mx-auto flex justify-between items-center">
+            <h1 class="text-2xl font-bold text-primary flex items-center">
+                <i class="fa fa-terminal mr-3"></i>
+                远程命令控制器
+            </h1>
+            <div class="flex items-center space-x-4">
+                <span id="connection-status" class="flex items-center text-yellow-500">
+                    <i class="fa fa-circle mr-2"></i>
+                    <span>未连接</span>
+                </span>
+                <button id="refresh-history-btn" class="bg-primary/20 hover:bg-primary/30 px-3 py-1 rounded flex items-center transition-colors">
+                    <i class="fa fa-refresh mr-1"></i> 刷新历史
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- 主内容区 -->
+    <main class="flex-grow container mx-auto p-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <!-- 左侧：设置和命令输入 -->
+        <div class="lg:col-span-1 space-y-4">
+            <!-- 连接设置 -->
+            <div class="bg-dark rounded-lg shadow-md p-4 transition-all hover:shadow-lg">
+                <h2 class="text-xl font-semibold mb-3 flex items-center">
+                    <i class="fa fa-cog text-primary mr-2"></i> 连接设置
+                </h2>
+                <form id="connection-form" class="space-y-3">
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label for="protocol" class="block text-sm font-medium text-gray-300 mb-1">协议</label>
+                            <select id="protocol" class="w-full bg-darker border border-gray-700 rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary">
+                                <option value="http">HTTP</option>
+                                <option value="https" selected>HTTPS</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="port" class="block text-sm font-medium text-gray-300 mb-1">端口</label>
+                            <input type="number" id="port" value="443" class="w-full bg-darker border border-gray-700 rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary">
+                        </div>
+                    </div>
+                    <div>
+                        <label for="ip-address" class="block text-sm font-medium text-gray-300 mb-1">IP地址</label>
+                        <input type="text" id="ip-address" value="127.0.0.1" class="w-full bg-darker border border-gray-700 rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary">
+                    </div>
+                    <div>
+                        <label for="api-key" class="block text-sm font-medium text-gray-300 mb-1">API Key</label>
+                        <input type="text" id="api-key" value="123" class="w-full bg-darker border border-gray-700 rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary">
+                    </div>
+                    <button type="button" id="test-connection" class="w-full bg-primary hover:bg-primary/90 text-white py-1.5 px-3 rounded transition-colors flex items-center justify-center text-sm">
+                        <i class="fa fa-plug mr-2"></i> 测试连接
+                    </button>
+                </form>
+            </div>
+
+            <!-- 命令输入 -->
+            <div class="bg-dark rounded-lg shadow-md p-4 transition-all hover:shadow-lg">
+                <h2 class="text-xl font-semibold mb-3 flex items-center">
+                    <i class="fa fa-keyboard-o text-primary mr-2"></i> 发送命令
+                </h2>
+                <form id="command-form" class="space-y-3">
+                    <div>
+                        <label for="command-input" class="block text-sm font-medium text-gray-300 mb-1">命令</label>
+                        <input type="text" id="command-input" placeholder="例如: ls, pwd, uptime..." class="w-full bg-darker border border-gray-700 rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary">
+                    </div>
+                    <button type="submit" class="w-full bg-primary hover:bg-primary/90 text-white py-1.5 px-3 rounded transition-colors flex items-center justify-center text-sm">
+                        <i class="fa fa-paper-plane mr-2"></i> 发送命令
+                    </button>
+                </form>
+            </div>
+
+            <!-- 自动刷新设置 -->
+            <div class="bg-dark rounded-lg shadow-md p-4 transition-all hover:shadow-lg">
+                <h2 class="text-xl font-semibold mb-3 flex items-center">
+                    <i class="fa fa-refresh text-primary mr-2"></i> 自动刷新设置
+                </h2>
+                <div class="space-y-3">
+                    <div>
+                        <label for="refresh-interval" class="block text-sm font-medium text-gray-300 mb-1">刷新间隔 (秒)</label>
+                        <input type="number" id="refresh-interval" min="1" max="60" value="5" class="w-full bg-darker border border-gray-700 rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary">
+                    </div>
+                    <div class="flex space-x-2">
+                        <button id="start-refresh" class="flex-1 bg-primary hover:bg-primary/90 text-white py-1.5 px-3 rounded transition-colors flex items-center justify-center text-sm">
+                            <i class="fa fa-play mr-2"></i> 开始
+                        </button>
+                        <button id="stop-refresh" class="flex-1 bg-primary hover:bg-primary/90 text-white py-1.5 px-3 rounded transition-colors flex items-center justify-center text-sm">
+                            <i class="fa fa-stop mr-2"></i> 停止
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 快速命令 -->
+            <div class="bg-dark rounded-lg shadow-md p-4 transition-all hover:shadow-lg">
+                <div class="flex justify-between items-center mb-3">
+                    <h2 class="text-xl font-semibold flex items-center">
+                        <i class="fa fa-star text-primary mr-2"></i> 快速命令
+                    </h2>
+                    <label for="import-commands" class="cursor-pointer bg-primary/20 hover:bg-primary/30 px-3 py-1 rounded text-sm transition-colors">
+                        <i class="fa fa-upload mr-1"></i> 导入
+                    </label>
+                    <input type="file" id="import-commands" accept=".txt" class="hidden">
+                </div>
+                <div id="quick-commands" class="space-y-2 max-h-60 overflow-y-auto pr-2">
+                    <div class="text-gray-400 text-center py-4 text-sm">
+                        没有快速命令，请导入命令文件
+                    </div>
+                    <!-- 快速命令将通过JavaScript动态添加 -->
+                </div>
+            </div>
+        </div>
+
+        <!-- 右侧：命令历史 -->
+        <div class="lg:col-span-2">
+            <div class="bg-dark rounded-lg shadow-md p-4 h-full transition-all hover:shadow-lg flex flex-col">
+                <div class="flex justify-between items-center mb-3">
+                    <h2 class="text-xl font-semibold flex items-center">
+                        <i class="fa fa-history text-primary mr-2"></i> 命令执行历史
+                    </h2>
+                    <div class="text-sm text-gray-400 flex items-center">
+                        <i class="fa fa-clock-o mr-1"></i>
+                        <span>下次刷新: </span>
+                        <span id="refresh-countdown" class="ml-1 font-medium">-</span>
+                        <span class="ml-1">秒</span>
+                    </div>
+                </div>
+                <div id="history-container" class="bg-darker rounded p-3 overflow-y-auto font-mono flex-grow" style="height: 400px;">
+                    <div class="text-gray-400 text-center py-6">
+                        等待命令执行或刷新历史...
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- 页脚 -->
+    <footer class="bg-dark py-4 px-6 border-t border-gray-800">
+        <div class="container mx-auto text-center text-gray-400 text-sm">
+            远程命令控制器
+        </div>
+    </footer>
+
+    <!-- 通知提示框 -->
+    <div id="notification" class="fixed bottom-6 right-6 px-4 py-3 rounded shadow-lg transform translate-y-20 opacity-0 transition-all duration-300 flex items-center max-w-sm"></div>
+
+    <script>
+        // 全局变量
+        let refreshInterval = null;
+        let countdown = 5;
+        let isAutoRefreshActive = false; // 添加自动刷新状态标志
+        let refreshIntervalValue = 5; // 添加刷新间隔变量
+        
+        // DOM 元素
+        const commandForm = document.getElementById('command-form');
+        const commandInput = document.getElementById('command-input');
+        const historyContainer = document.getElementById('history-container');
+        const refreshHistoryBtn = document.getElementById('refresh-history-btn');
+        const connectionStatus = document.getElementById('connection-status');
+        const testConnectionBtn = document.getElementById('test-connection');
+        const importCommandsInput = document.getElementById('import-commands');
+        const quickCommandsContainer = document.getElementById('quick-commands');
+        const refreshCountdown = document.getElementById('refresh-countdown');
+        const notification = document.getElementById('notification');
+        // 新增的DOM元素
+        const refreshIntervalInput = document.getElementById('refresh-interval');
+        const startRefreshBtn = document.getElementById('start-refresh');
+        const stopRefreshBtn = document.getElementById('stop-refresh');
+        
+        // 初始化
+        document.addEventListener('DOMContentLoaded', () => {
+            // 从本地存储加载配置
+            loadConfig();
+            
+            // 从本地存储加载快速命令
+            loadQuickCommands();
+            
+            // 初始化自动刷新状态
+            updateRefreshStatus();
+            
+            // 事件监听
+            commandForm.addEventListener('submit', sendCommand);
+            refreshHistoryBtn.addEventListener('click', fetchHistory);
+            testConnectionBtn.addEventListener('click', testConnection);
+            importCommandsInput.addEventListener('change', importCommands);
+            
+            // 新增的事件监听
+            refreshIntervalInput.addEventListener('change', updateRefreshInterval);
+            startRefreshBtn.addEventListener('click', startAutoRefresh);
+            stopRefreshBtn.addEventListener('click', stopAutoRefresh);
+        });
+        
+        // 加载配置
+        function loadConfig() {
+            const config = JSON.parse(localStorage.getItem('remoteCmdConfig') || '{}');
+            if (config.protocol) document.getElementById('protocol').value = config.protocol;
+            if (config.ip) document.getElementById('ip-address').value = config.ip;
+            if (config.port) document.getElementById('port').value = config.port;
+            if (config.key) document.getElementById('api-key').value = config.key;
+        }
+        
+        // 保存配置
+        function saveConfig() {
+            const config = {
+                protocol: document.getElementById('protocol').value,
+                ip: document.getElementById('ip-address').value,
+                port: document.getElementById('port').value,
+                key: document.getElementById('api-key').value
+            };
+            localStorage.setItem('remoteCmdConfig', JSON.stringify(config));
+        }
+        
+        // 获取API基础URL
+        function getApiBaseUrl() {
+            const protocol = document.getElementById('protocol').value;
+            const ip = document.getElementById('ip-address').value;
+            const port = document.getElementById('port').value;
+            
+            // 处理端口 - 如果是默认端口则不显示
+            const portSuffix = (protocol === 'http' && port === '80') || (protocol === 'https' && port === '443') 
+                ? '' 
+                : `:${port}`;
+                
+            return `${protocol}://${ip}${portSuffix}`;
+        }
+        
+        // 获取API Key
+        function getApiKey() {
+            return document.getElementById('api-key').value;
+        }
+        
+        // 更新刷新间隔
+        function updateRefreshInterval() {
+            const newInterval = parseInt(refreshIntervalInput.value);
+            if (newInterval >= 1 && newInterval <= 60) {
+                refreshIntervalValue = newInterval;
+                // 如果当前正在自动刷新，则重新启动
+                if (isAutoRefreshActive) {
+                    stopAutoRefresh();
+                    startAutoRefresh();
+                }
+                showNotification(`刷新间隔已设置为 ${refreshIntervalValue} 秒`, 'info');
+            } else {
+                refreshIntervalInput.value = refreshIntervalValue; // 恢复原值
+                showNotification('刷新间隔必须在1-60秒之间', 'warning');
+            }
+        }
+        
+        // 开始自动刷新
+        function startAutoRefresh() {
+            // 如果已经在刷新，则先停止
+            if (isAutoRefreshActive) {
+                stopAutoRefresh();
+            }
+            
+            isAutoRefreshActive = true;
+            updateRefreshStatus();
+            
+            // 立即刷新一次
+            fetchHistory();
+            
+            // 设置新的定时器
+            countdown = refreshIntervalValue;
+            refreshCountdown.textContent = countdown;
+            
+            refreshInterval = setInterval(() => {
+                countdown--;
+                refreshCountdown.textContent = countdown;
+                
+                if (countdown <= 0) {
+                    fetchHistory();
+                    countdown = refreshIntervalValue;
+                    refreshCountdown.textContent = countdown;
+                }
+            }, 1000);
+            
+            showNotification('自动刷新已启动', 'success');
+        }
+        
+        // 停止自动刷新
+        function stopAutoRefresh() {
+            if (refreshInterval) {
+                clearInterval(refreshInterval);
+                refreshInterval = null;
+            }
+            
+            isAutoRefreshActive = false;
+            countdown = 0;
+            refreshCountdown.textContent = '-';
+            updateRefreshStatus();
+            
+            showNotification('自动刷新已停止', 'info');
+        }
+        
+        // 更新刷新按钮状态
+        function updateRefreshStatus() {
+            if (isAutoRefreshActive) {
+                startRefreshBtn.disabled = true;
+                stopRefreshBtn.disabled = false;
+                refreshIntervalInput.disabled = true;
+            } else {
+                startRefreshBtn.disabled = false;
+                stopRefreshBtn.disabled = true;
+                refreshIntervalInput.disabled = false;
+            }
+        }
+        
+        // 发送命令
+        function sendCommand(e) {
+            e.preventDefault();
+            
+            const command = commandInput.value.trim();
+            if (!command) {
+                showNotification('请输入命令', 'warning');
+                return;
+            }
+            
+            const baseUrl = getApiBaseUrl();
+            const key = getApiKey();
+            
+            if (!baseUrl || !key) {
+                showNotification('请填写完整的连接信息', 'warning');
+                return;
+            }
+            
+            const url = `${baseUrl}/set_cmd/${encodeURIComponent(command)}?key=${encodeURIComponent(key)}`;
+            
+            // 显示加载状态
+            commandForm.querySelector('button').disabled = true;
+            commandForm.querySelector('button').innerHTML = '<i class="fa fa-spinner fa-spin mr-2"></i> 发送中...';
+            
+            fetch(url)
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error(`HTTP error! Status: ${response.status}`);
+                    }
+                    return response.text();
+                })
+                .then(data => {
+                    showNotification(`命令 '${command}' 发送成功`, 'success');
+                    commandInput.value = '';
+                    // 发送成功后立即刷新历史
+                    fetchHistory();
+                })
+                .catch(error => {
+                    console.error('发送命令失败:', error);
+                    showNotification(`发送命令失败: ${error.message}`, 'error');
+                })
+                .finally(() => {
+                    // 恢复按钮状态
+                    commandForm.querySelector('button').disabled = false;
+                    commandForm.querySelector('button').innerHTML = '<i class="fa fa-paper-plane mr-2"></i> 发送命令';
+                });
+        }
+        
+        // 获取历史记录
+        function fetchHistory() {
+            const baseUrl = getApiBaseUrl();
+            const key = getApiKey();
+            
+            if (!baseUrl || !key) {
+                showNotification('请填写完整的连接信息', 'warning');
+                return;
+            }
+            
+            const url = `${baseUrl}/history?key=${encodeURIComponent(key)}`;
+            
+            // 显示加载状态
+            historyContainer.innerHTML = '<div class="text-gray-400 text-center py-8"><i class="fa fa-spinner fa-spin mr-2"></i> 加载历史记录中...</div>';
+            
+            fetch(url)
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error(`HTTP error! Status: ${response.status}`);
+                    }
+                    return response.text();
+                })
+                .then(data => {
+                    // 假设返回的数据是按行分隔的命令历史
+                    renderHistory(data);
+                    updateConnectionStatus(true);
+                })
+                .catch(error => {
+                    console.error('获取历史记录失败:', error);
+                    historyContainer.innerHTML = `<div class="text-red-400 text-center py-8"><i class="fa fa-exclamation-circle mr-2"></i> 获取历史记录失败: ${error.message}</div>`;
+                    updateConnectionStatus(false);
+                });
+        }
+        
+        // 渲染历史记录
+        function renderHistory(data) {
+            // 清空容器
+            historyContainer.innerHTML = '';
+            
+            if (!data.trim()) {
+                historyContainer.innerHTML = '<div class="text-gray-400 text-center py-8">暂无命令执行记录</div>';
+                return;
+            }
+            
+            // 按行分割数据
+            const lines = data.split('\n');
+            
+            lines.forEach(line => {
+                if (!line.trim()) return;
+                
+                const lineElement = document.createElement('div');
+                lineElement.className = 'terminal-line';
+                
+                // 格式化规则：
+                // - 以 "SUCCESS:" 开头的是成功执行的命令
+                // - 以 "ERROR:" 开头的是执行失败的命令
+                // - 以 "COMMAND:" 开头的是发送的命令
+                if (line.startsWith('SUCCESS:')) {
+                    lineElement.className += ' terminal-success';
+                } else if (line.startsWith('ERROR:')) {
+                    lineElement.className += ' terminal-error';
+                } else if (line.startsWith('COMMAND:')) {
+                    lineElement.className += ' terminal-command';
+                }
+                
+                lineElement.textContent = line;
+                historyContainer.appendChild(lineElement);
+            });
+            
+            // 滚动到底部
+            historyContainer.scrollTop = historyContainer.scrollHeight;
+        }
+        
+        // 测试连接
+        function testConnection() {
+            saveConfig();
+            
+            const baseUrl = getApiBaseUrl();
+            const key = getApiKey();
+            
+            if (!baseUrl || !key) {
+                showNotification('请填写完整的连接信息', 'warning');
+                return;
+            }
+            
+            // 显示加载状态
+            testConnectionBtn.disabled = true;
+            testConnectionBtn.innerHTML = '<i class="fa fa-spinner fa-spin mr-2"></i> 测试中...';
+            
+            const testUrl = `${baseUrl}/history?key=${encodeURIComponent(key)}`;
+            
+            fetch(testUrl)
+                .then(response => {
+                    if (response.ok) {
+                        showNotification('连接成功', 'success');
+                        updateConnectionStatus(true);
+                        // 测试成功后获取历史记录
+                        fetchHistory();
+                    } else {
+                        throw new Error(`连接失败，状态码: ${response.status}`);
+                    }
+                })
+                .catch(error => {
+                    console.error('连接测试失败:', error);
+                    showNotification(`连接失败: ${error.message}`, 'error');
+                    updateConnectionStatus(false);
+                })
+                .finally(() => {
+                    // 恢复按钮状态
+                    testConnectionBtn.disabled = false;
+                    testConnectionBtn.innerHTML = '<i class="fa fa-plug mr-2"></i> 测试连接';
+                });
+        }
+        
+        // 更新连接状态
+        function updateConnectionStatus(connected) {
+            if (connected) {
+                connectionStatus.innerHTML = '<i class="fa fa-circle mr-2 text-green-500"></i><span>已连接</span>';
+            } else {
+                connectionStatus.innerHTML = '<i class="fa fa-circle mr-2 text-red-500"></i><span>连接失败</span>';
+            }
+        }
+        
+        // 导入快速命令
+        function importCommands(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            
+            if (file.type !== 'text/plain' && !file.name.endsWith('.txt')) {
+                showNotification('请导入TXT格式的文件', 'warning');
+                return;
+            }
+            
+            const reader = new FileReader();
+            
+            reader.onload = function(e) {
+                try {
+                    const content = e.target.result;
+                    const commands = parseQuickCommands(content);
+                    
+                    if (commands.length > 0) {
+                        saveQuickCommands(commands);
+                        renderQuickCommands(commands);
+                        showNotification(`成功导入 ${commands.length} 条快速命令`, 'success');
+                    } else {
+                        showNotification('未找到有效的快速命令', 'warning');
+                    }
+                } catch (error) {
+                    console.error('解析命令文件失败:', error);
+                    showNotification(`解析文件失败: ${error.message}`, 'error');
+                }
+            };
+            
+            reader.onerror = function() {
+                showNotification('读取文件失败', 'error');
+            };
+            
+            reader.readAsText(file);
+            
+            // 重置文件输入，以便可以重复选择同一个文件
+            importCommandsInput.value = '';
+        }
+        
+        // 解析快速命令
+        function parseQuickCommands(content) {
+            const commands = [];
+            const lines = content.split('\n');
+            
+            lines.forEach((line, index) => {
+                const trimmedLine = line.trim();
+                // 跳过空行和注释行（#开头）
+                if (!trimmedLine || trimmedLine.startsWith('#')) return;
+                
+                // 格式：名称|命令
+                const parts = trimmedLine.split('|');
+                if (parts.length >= 2) {
+                    commands.push({
+                        name: parts[0].trim(),
+                        command: parts.slice(1).join('|').trim() // 允许命令中包含|
+                    });
+                } else {
+                    // 如果没有分隔符，使用整行作为命令，名称为"命令X"
+                    commands.push({
+                        name: `命令${index + 1}`,
+                        command: trimmedLine
+                    });
+                }
+            });
+            
+            return commands;
+        }
+        
+        // 保存快速命令到本地存储
+        function saveQuickCommands(commands) {
+            localStorage.setItem('quickCommands', JSON.stringify(commands));
+        }
+        
+        // 从本地存储加载快速命令
+        function loadQuickCommands() {
+            const commands = JSON.parse(localStorage.getItem('quickCommands') || '[]');
+            renderQuickCommands(commands);
+        }
+        
+        // 渲染快速命令
+        function renderQuickCommands(commands) {
+            quickCommandsContainer.innerHTML = '';
+            
+            if (commands.length === 0) {
+                quickCommandsContainer.innerHTML = '<div class="text-gray-400 text-center py-4 text-sm">没有快速命令，请导入命令文件</div>';
+                return;
+            }
+            
+            commands.forEach(cmd => {
+                const button = document.createElement('button');
+                button.className = 'w-full bg-darker hover:bg-primary/20 border border-gray-700 rounded p-2 text-left transition-colors flex justify-between items-center';
+                button.innerHTML = `
+                    <span class="font-medium">${cmd.name}</span>
+                    <span class="text-xs text-gray-400 font-mono truncate flex-grow mx-2">${cmd.command}</span>
+                    <i class="fa fa-arrow-right text-gray-500"></i>
+                `;
+                
+                button.addEventListener('click', () => {
+                    commandInput.value = cmd.command;
+                    commandInput.focus();
+                    showNotification(`已加载命令: ${cmd.name}`, 'info');
+                });
+                
+                quickCommandsContainer.appendChild(button);
+            });
+        }
+        
+        // 显示通知
+        function showNotification(message, type = 'info') {
+            // 设置通知样式
+            notification.className = 'fixed bottom-6 right-6 px-4 py-3 rounded shadow-lg transform translate-y-0 opacity-100 transition-all duration-300 flex items-center max-w-sm';
+            
+            let bgColor, textColor, icon;
+            
+            switch (type) {
+                case 'success':
+                    bgColor = 'bg-green-600/90';
+                    textColor = 'text-white';
+                    icon = 'fa-check-circle';
+                    break;
+                case 'error':
+                    bgColor = 'bg-red-600/90';
+                    textColor = 'text-white';
+                    icon = 'fa-exclamation-circle';
+                    break;
+                case 'warning':
+                    bgColor = 'bg-yellow-500/90';
+                    textColor = 'text-white';
+                    icon = 'fa-exclamation-triangle';
+                    break;
+                default:
+                    bgColor = 'bg-primary/90';
+                    textColor = 'text-white';
+                    icon = 'fa-info-circle';
+            }
+            
+            notification.classList.add(...bgColor.split(' '), ...textColor.split(' '));
+            
+            // 设置通知内容
+            notification.innerHTML = `<i class="fa ${icon} mr-2"></i> ${message}`;
+            
+            // 3秒后隐藏通知
+            setTimeout(() => {
+                notification.classList.remove('translate-y-0', 'opacity-100');
+                notification.classList.add('translate-y-20', 'opacity-0');
+            }, 3000);
+        }
+    </script>
+</body>
+</html>
